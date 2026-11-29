@@ -1549,3 +1549,45 @@ def test_reader_context_manager():
         pass
     with pytest.raises(Exception, match="attempt to iterate over closed"):
         next(vcf)
+
+def test_missing_multiallelic_alt_depths(tmp_path):
+    # https://github.com/brentp/cyvcf2/issues/343: a missing AD/AO (htslib fills it with
+    # bcf_int32_missing and bcf_int32_vector_end) must not be summed into a positive alt depth.
+    path = tmp_path / "depths.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n'
+        '##contig=<ID=1,length=1000>\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="genotype">\n'
+        '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="depth">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tempty\tknown\tpartial\n'
+        '1\t110\tbiallelic\tA\tC\t.\tPASS\t.\tGT:AD\t./.:.\t0/1:8,4\t0/1:8,.\n'
+        '1\t111\tmulti\tA\tC,G\t.\tPASS\t.\tGT:AD\t./.:.\t1/2:8,4,2\t0/1:8,4,.\n'
+        '1\t112\tmulti3\tA\tC,G,T\t.\tPASS\t.\tGT:AD\t./.:.\t1/2:8,4,2,1\t0/1:8,.,2,1\n'
+    )
+    expected = {
+        "biallelic": ([-1, 4, -1], [-1, 12, 8], [-1, 4 / 12, 0]),
+        "multi": ([-1, 6, -1], [-1, 14, 8], [-1, 6 / 14, 0]),
+        "multi3": ([-1, 7, -1], [-1, 15, 8], [-1, 7 / 15, 0]),
+    }
+    for v in VCF(str(path)):
+        alt, depth, freq = expected[v.ID]
+        assert v.gt_ref_depths.tolist() == [-1, 8, 8], v.ID
+        assert v.gt_alt_depths.tolist() == alt, v.ID
+        assert v.gt_depths.tolist() == depth, v.ID
+        assert np.allclose(v.gt_alt_freqs, freq), v.ID
+
+    path = tmp_path / "ao.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n'
+        '##contig=<ID=1,length=1000>\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="genotype">\n'
+        '##FORMAT=<ID=RO,Number=1,Type=Integer,Description="ref">\n'
+        '##FORMAT=<ID=AO,Number=A,Type=Integer,Description="alt">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tempty\tknown\tpartial\n'
+        '1\t112\tao_multi\tA\tC,G\t.\tPASS\t.\tGT:RO:AO\t./.:.:.\t1/2:8:4,2\t0/1:8:4,.\n'
+    )
+    v = next(VCF(str(path)))
+    assert v.gt_ref_depths.tolist() == [-1, 8, 8]
+    assert v.gt_alt_depths.tolist() == [-1, 6, -1]
+    assert v.gt_depths.tolist() == [-1, 14, 8]
+    assert np.allclose(v.gt_alt_freqs, [-1, 6 / 14, 0])

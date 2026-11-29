@@ -1874,6 +1874,7 @@ cdef class Variant(object):
         """get the count of alternate reads for a diploid sample as a numpy array."""
         def __get__(self):
             cdef int ndst, nret = 0, n, i, j = 0, k = 0, nper = 0
+            cdef int32_t depth, total
             if self.vcf.n_samples == 0:
                 return []
             if self._gt_alt_depths == NULL:
@@ -1887,10 +1888,17 @@ cdef class Variant(object):
                         return (-1 + np.zeros(self.vcf.n_samples, np.int32))
 
                     for i in range(0, nret, nper):
-                        self._gt_alt_depths[j] = self._gt_alt_depths[i+1]
-                        # add up all the alt alleles
-                        for k in range(2, nper):
-                            self._gt_alt_depths[j] += self._gt_alt_depths[i+k]
+                        # add up all the alt alleles. a missing or absent value
+                        # (bcf_int32_missing / bcf_int32_vector_end are negative)
+                        # makes the total unknown instead of being added to it.
+                        total = 0
+                        for k in range(1, nper):
+                            depth = self._gt_alt_depths[i+k]
+                            if depth < 0:
+                                total = -1
+                                break
+                            total += depth
+                        self._gt_alt_depths[j] = total
                         j += 1
 
                 elif nret == -1:
@@ -1901,9 +1909,14 @@ cdef class Variant(object):
                         stdlib.free(self._gt_alt_depths); self._gt_alt_depths = NULL
                         return -1 + np.zeros(self.vcf.n_samples, np.int32)
                     for i in range(0, nret, nper):
-                        self._gt_alt_depths[j] = self._gt_alt_depths[i]
-                        for k in range(1, nper):
-                            self._gt_alt_depths[j] += self._gt_alt_depths[i+k]
+                        total = 0
+                        for k in range(nper):
+                            depth = self._gt_alt_depths[i+k]
+                            if depth < 0:
+                                total = -1
+                                break
+                            total += depth
+                        self._gt_alt_depths[j] = total
                         j += 1
                 else:
                     stdlib.free(self._gt_alt_depths); self._gt_alt_depths = NULL

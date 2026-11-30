@@ -72,6 +72,9 @@ for v in vcf('11:435345-556565'):
 all_vars = list(vcf())
 ```
 
+Region queries use samtools-style strings such as `11:435345-556565`, with 1-based, inclusive start and end positions.
+The returned `Variant.start` and `Variant.end` describe a 0-based, half-open interval.
+
 Installation
 ============
 

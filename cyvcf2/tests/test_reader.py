@@ -903,6 +903,73 @@ def test_info_del():
     d = str(v)
     assert not ";DP=" in d
 
+
+def test_info_del_in_memory(tmp_path):
+    path = tmp_path / "info_del.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n'
+        '##contig=<ID=1,length=1000>\n'
+        '##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##INFO=<ID=AF,Number=1,Type=Float,Description="AF">\n'
+        '##INFO=<ID=AC,Number=A,Type=Integer,Description="AC">\n'
+        '##INFO=<ID=STR,Number=1,Type=String,Description="Str">\n'
+        '##INFO=<ID=FLG,Number=0,Type=Flag,Description="Flag">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        '1\t100\t.\tA\tG,T\t30\tPASS\tDP=5;AF=0.5;AC=1,2;STR=hello;FLG\n'
+    )
+    with VCF(str(path)) as vcf:
+        v = next(vcf)
+        assert dict(v.INFO) == {"DP": 5, "AF": 0.5, "AC": (1, 2), "STR": "hello", "FLG": True}
+
+        for key in ("DP", "AF", "AC", "STR", "FLG"):
+            del v.INFO[key]
+            assert v.INFO.get(key) is None
+            with pytest.raises(KeyError):
+                _ = v.INFO[key]
+            with pytest.raises(KeyError):
+                del v.INFO[key]
+            assert key not in dict(v.INFO)
+
+        assert dict(v.INFO) == {}
+
+        # Re-adding previously deleted tags works cleanly
+        v.INFO["DP"] = 42
+        v.INFO["STR"] = ""
+        v.INFO["FLG"] = True
+        assert v.INFO["DP"] == 42
+        assert v.INFO["STR"] == ""
+        assert v.INFO["FLG"] is True
+        assert dict(v.INFO) == {"DP": 42, "STR": "", "FLG": True}
+
+
+def test_info_flag_in_memory(tmp_path):
+    path = tmp_path / "info_flag.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n'
+        '##contig=<ID=1,length=1000>\n'
+        '##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##INFO=<ID=NEWFLG,Number=0,Type=Flag,Description="New flag">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        '1\t100\t.\tA\tG\t30\tPASS\tDP=5\n'
+    )
+    with VCF(str(path)) as vcf:
+        v = next(vcf)
+        v.INFO["NEWFLG"] = True
+        assert v.INFO["NEWFLG"] is True
+        assert v.INFO.get("NEWFLG") is True
+        assert dict(v.INFO) == {"DP": 5, "NEWFLG": True}
+
+        v.INFO["NEWFLG"] = False
+        assert v.INFO.get("NEWFLG") is None
+        with pytest.raises(KeyError):
+            _ = v.INFO["NEWFLG"]
+        assert dict(v.INFO) == {"DP": 5}
+
+        v.INFO["NEWFLG"] = True
+        assert v.INFO["NEWFLG"] is True
+        assert dict(v.INFO) == {"DP": 5, "NEWFLG": True}
+
+
 def test_filter_id():
     vcf = VCF(os.path.join(HERE, "test-hemi.vcf"))
     v = next(vcf)

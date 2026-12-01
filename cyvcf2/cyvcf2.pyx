@@ -1511,6 +1511,8 @@ cdef class Variant(object):
             cdef int i
             cdef bcf_fmt_t fmt
             cdef char *key
+            if not (self.b.unpacked & BCF_UN_FMT):
+                bcf_unpack(self.b, BCF_UN_FMT)
             keys = []
             for i in range(self.b.n_fmt):
                 fmt = self.b.d.fmt[i];

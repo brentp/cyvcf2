@@ -276,6 +276,7 @@ cdef extern from "htslib/vcf.h":
     const char *bcf_hdr_int2id(const bcf_hdr_t *hdr, int type, int int_id)
     int bcf_hdr_id2int(const bcf_hdr_t *hdr, int type, const char *id);
     int bcf_hdr_id2type(bcf_hdr_t * hdr,int type, int int_id)
+    int bcf_hdr_idinfo_exists(const bcf_hdr_t *hdr, int type, int int_id)
 
     int bcf_unpack(bcf1_t *b, int which) nogil;
 

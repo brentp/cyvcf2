@@ -118,6 +118,7 @@ cdef extern from "htslib/vcf.h":
     cdef extern uint32_t bcf_float_missing;
 
     cdef extern const int BCF_ERR_CTG_UNDEF;
+    cdef extern const int BCF_UN_FMT;
 
 
     cdef extern const int BCF_BT_NULL;

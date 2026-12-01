@@ -1624,3 +1624,30 @@ def test_missing_multiallelic_alt_depths(tmp_path):
     assert v.gt_alt_depths.tolist() == [-1, 6, -1]
     assert v.gt_depths.tolist() == [-1, 14, 8]
     assert np.allclose(v.gt_alt_freqs, [-1, 6 / 14, 0])
+
+
+@pytest.mark.parametrize("path", [
+    "test.vcf.gz",
+    "test.snpeff.bcf",
+])
+def test_format_lazy(path):
+    full_path = os.path.join(HERE, path)
+    with VCF(full_path, lazy=False) as eager, VCF(full_path, lazy=True) as lazy:
+        for i, (ve, vl) in enumerate(zip(eager, lazy)):
+            assert vl.FORMAT == ve.FORMAT
+            if i >= 10:
+                break
+
+
+def test_format_lazy_no_samples(tmp_path):
+    path = tmp_path / "nosamples.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n'
+        '##contig=<ID=1,length=1000>\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        '1\t100\t.\tA\tC\t.\tPASS\t.\n'
+    )
+    with VCF(str(path), lazy=True) as vcf:
+        v = next(vcf)
+        assert v.FORMAT == []
+

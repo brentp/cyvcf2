@@ -571,7 +571,7 @@ cdef class VCF(HTSFile):
                 hts_itr_destroy(itr)
             return
 
-        if self.fname.decode(ENC).endswith(('.bcf', '.bcf.gz')):
+        if self.hts != NULL and self.hts.format.format == bcf:
             yield from self._bcf_region(region)
             return
 
@@ -782,8 +782,8 @@ cdef class VCF(HTSFile):
         """
         Try to open an index, if not open already.
         """
-        if self.hidx == NULL and self.idx == NULL:
-            if self.fname.decode(ENC).endswith(('.bcf', '.bcf.gz')):
+        if self.hidx == NULL and self.idx == NULL and self.hts != NULL:
+            if self.hts.format.format == bcf:
                 self.hidx = bcf_index_load(self.fname)
             else:
                 self.idx = tbx_index_load(to_bytes(self.fname))

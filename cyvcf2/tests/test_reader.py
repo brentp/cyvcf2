@@ -551,6 +551,22 @@ def test_vcf_region_with_explicit_index_without_extension(tmp_path):
         reader.set_index(str(index_path))
         assert [variant.POS for variant in reader("19")] == expected
 
+def test_extensionless_bcf_uses_its_csi_index(tmp_path):
+    source = Path(HERE) / "multi-contig.bcf"
+    bcf_path = tmp_path / "sample"
+    index_path = bcf_path.with_suffix(".csi")
+    bcf_path.write_bytes(source.read_bytes())
+    index_path.write_bytes(source.with_suffix(".bcf.csi").read_bytes())
+
+    with VCF(str(source)) as reader:
+        expected = [variant.POS for variant in reader("19")]
+    assert expected
+    with VCF(str(bcf_path)) as reader:
+        reader.set_index(str(index_path))
+        assert [variant.POS for variant in reader("19")] == expected
+    with VCF(str(bcf_path)) as reader:
+        assert reader.num_records > 0
+
 def test_var_type():
     v = VCF(VCF_PATH)
     variant = next(v)

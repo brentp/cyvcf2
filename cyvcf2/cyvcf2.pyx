@@ -19,6 +19,9 @@ except ImportError:
   from pathlib2 import Path  # python 2 backport
 
 from libc cimport stdlib
+from libc.string cimport strcmp
+from libc.limits cimport INT_MAX
+from libc.stdint cimport INT32_MAX
 cimport numpy as np
 np.seterr(invalid='ignore')
 np.import_array()
@@ -1064,7 +1067,7 @@ cdef class VCF(HTSFile):
         cdef Variant v
 
         cdef int last = -gap, nv = 0, nvt=0
-        cdef int32_t *last_gts = NULL
+        cdef _FormatBuffer last_gts = None
         samples = self.samples
         cdef int n_samples = len(samples)
         cdef float aaf = 0.0
@@ -1073,14 +1076,13 @@ cdef class VCF(HTSFile):
         cdef int32_t[:, ::view.contiguous] ibs = np.zeros((n_samples, n_samples), np.int32)
         cdef int32_t[:, ::view.contiguous] n = np.zeros((n_samples, n_samples), np.int32)
         cdef int32_t[:] hets = np.zeros((n_samples, ), np.int32)
-        cdef int32_t[:] gt_types = np.zeros((n_samples, ), np.int32)
 
         for v in self:
             nvt += 1
-            if last_gts == NULL:
+            if last_gts is None:
                 if v._gt_types == NULL:
                     v.gt_types
-                last_gts = v._gt_types
+                last_gts = v._gt_buffer
             if v.POS - last < gap and v.POS > last:
                 continue
             if v.call_rate < 0.5: continue
@@ -1093,7 +1095,7 @@ cdef class VCF(HTSFile):
                 if v._gt_types == NULL:
                     v.gt_types
                 # require 5 unlinked variants
-                if r_unphased(last_gts, v._gt_types, 1e-5, n_samples) > linkage_max:
+                if r_unphased(<int32_t *>last_gts.data, v._gt_types, 1e-5, n_samples) > linkage_max:
                     continue
                 n_unlinked += 1
                 if n_unlinked < 5:
@@ -1102,8 +1104,8 @@ cdef class VCF(HTSFile):
             n_unlinked = 0
 
             if v._gt_types == NULL:
-                gt_types = v.gt_types
-            last, last_gts = v.POS, v._gt_types
+                v.gt_types
+            last, last_gts = v.POS, v._gt_buffer
 
             v.relatedness(ibs, n, hets)
             nv += 1
@@ -1215,6 +1217,31 @@ cdef np.ndarray _gls_to_pls(gls):
     out[bad] = imax
     return out
 
+cdef class _FormatBuffer:
+    """Own one numeric htslib allocation, shared by the cache and NumPy views."""
+    cdef void *data
+    cdef int typenum, count
+
+    # Read before exporting a view. A missing tag or type mismatch permits a fallback.
+    cdef int read(self, Variant v, const char *tag, int hts_type) except -4:
+        cdef int capacity = 0
+        cdef int n = bcf_get_format_values(v.vcf.hdr, v.b, tag, &self.data,
+                                           &capacity, hts_type)
+        if n == -4:
+            raise MemoryError()
+        self.count = n
+        self.typenum = np.NPY_INT32 if hts_type == BCF_HT_INT else np.NPY_FLOAT32
+        return n
+
+    cdef np.ndarray array(self, np.npy_intp length):
+        cdef np.ndarray result = np.PyArray_SimpleNewFromData(1, &length, self.typenum, self.data)
+        np.set_array_base(result, self)
+        return result
+
+    def __dealloc__(self):
+        stdlib.free(self.data)
+
+
 cdef inline Allele newAllele(int32_t *raw, int i):
     cdef Allele a = Allele.__new__(Allele)
     a._raw = raw
@@ -1287,13 +1314,6 @@ cdef class Genotypes(object):
         cdef int k
         return [newAllele(self._raw, k) for k in range(i*self.ploidy,(i+1)*self.ploidy)]
 
-cdef inline Genotypes newGenotypes(int32_t *raw, int ploidy, int n_samples):
-    cdef Genotypes gs = Genotypes.__new__(Genotypes)
-    gs._raw = raw
-    gs.ploidy = ploidy
-    gs.n_samples = n_samples
-    return gs
-
 cdef class Variant(object):
     """
     Variant represents a single VCF Record.
@@ -1311,18 +1331,10 @@ cdef class Variant(object):
     """
     cdef bcf1_t *b
     cdef VCF vcf
-    cdef int32_t *_gt_types
-    cdef int *_gt_ref_depths
-    cdef int *_gt_alt_depths
-    cdef float *_gt_alt_freqs
+    cdef _FormatBuffer _gt_buffer, _gt_ref_depths, _gt_alt_depths, _gt_quals, _gt_likelihoods
+    cdef int32_t *_gt_types  # borrows _gt_buffer.data for the C-level statistics
     cdef void *fmt_buffer
-    cdef int *_gt_phased
-    cdef float *_gt_quals
-    cdef int *_int_gt_quals
-    cdef int *_gt_idxs
-    cdef int _gt_nper
-    cdef int *_gt_pls
-    cdef float *_gt_gls
+    cdef np.ndarray _gt_phased, _gt_idxs
     cdef readonly INFO INFO
     cdef int _ploidy
     cdef list _genotypes
@@ -1335,8 +1347,6 @@ cdef class Variant(object):
     def __cinit__(self):
         self.b = NULL
         self._gt_types = NULL
-        self._gt_phased = NULL
-        self._gt_pls = NULL
         self._ploidy = -1
 
     def __repr__(self):
@@ -1355,38 +1365,19 @@ cdef class Variant(object):
         if self.b is not NULL:
             bcf_destroy(self.b)
             self.b = NULL
-        if self._gt_types != NULL:
-            stdlib.free(self._gt_types)
-        if self._gt_ref_depths != NULL:
-            stdlib.free(self._gt_ref_depths)
-        if self._gt_alt_depths != NULL:
-            stdlib.free(self._gt_alt_depths)
-        if self._gt_alt_freqs != NULL:
-            stdlib.free(self._gt_alt_freqs)
-        if self._gt_phased != NULL:
-            stdlib.free(self._gt_phased)
-        if self._gt_quals != NULL:
-            stdlib.free(self._gt_quals)
-        if self._int_gt_quals != NULL:
-            stdlib.free(self._int_gt_quals)
-        if self._gt_idxs != NULL:
-            stdlib.free(self._gt_idxs)
-        if self._gt_pls != NULL:
-            stdlib.free(self._gt_pls)
-        if self._gt_gls != NULL:
-            stdlib.free(self._gt_gls)
 
     property gt_bases:
         "numpy array indicating the alleles in each sample."
         def __get__(self):
             cdef np.ndarray gt_types = self.gt_types
-            cdef int i, n = self.ploidy, j=-1, a, b
+            cdef np.ndarray[np.int32_t, ndim=1] indices = self._gt_idxs
+            cdef np.ndarray[np.npy_bool, ndim=1] phased = self._gt_phased
+            cdef int i, n = self._ploidy, j=-1, a, b
             cdef char **alleles = self.b.d.allele
             #cdef dict d = {i:alleles[i] for i in range(self.b.n_allele)}
             cdef list d = [from_bytes(alleles[i]) for i in range(self.b.n_allele)]
             d.append(".") # -1 gives .
             cdef list bases = ["./." for _ in range(self.vcf.n_samples)]
-            cdef np.ndarray phased = (self.gt_phases).astype(int)
             cdef list lookup = ["/", "|"]
             cdef int unknown = 3 if self.vcf.gts012 else 2
             for i in range(0, n * self.vcf.n_samples, n):
@@ -1395,14 +1386,14 @@ cdef class Variant(object):
                     if (gt_types[j] == unknown) and (not self.vcf.strict_gt):
                         continue
                     else:
-                        a = self._gt_idxs[i]
-                        b = self._gt_idxs[i + 1]
+                        a = indices[i]
+                        b = indices[i + 1]
                         if a >= -1 and b >= -1:
                           bases[j] = d[a] + lookup[phased[j]] + d[b]
                         else:
                           bases[j] = d[max(-1, a)]
                 elif n == 1:
-                    bases[j] = d[self._gt_idxs[i]]
+                    bases[j] = d[indices[i]]
                 else:
                     raise Exception("gt_bases not implemented for ploidy > 2")
 
@@ -1578,18 +1569,31 @@ cdef class Variant(object):
     @property
     def genotype(self):
         if self.vcf.n_samples == 0: return None
-        cdef int32_t *gts = NULL
+        cdef Genotypes g = Genotypes.__new__(Genotypes)
         cdef int ndst = 0
-        cdef int nret = bcf_get_genotypes(self.vcf.hdr, self.b, &gts, &ndst)
+        cdef int nret = bcf_get_genotypes(self.vcf.hdr, self.b, &g._raw, &ndst)
+        if nret == -4:
+            raise MemoryError()
         if nret < 0:
             raise Exception("couldn't get genotypes for variant")
-        return newGenotypes(gts, int(nret/self.vcf.n_samples), self.vcf.n_samples)
+        g.ploidy = nret // self.vcf.n_samples
+        g.n_samples = self.vcf.n_samples
+        return g
+
+    cdef void _clear_gt_cache(self) noexcept:
+        self._gt_types = NULL
+        self._gt_buffer = None
+        self._gt_phased = None
+        self._gt_idxs = None
+        self._ploidy = -1
+        self._genotypes = None
 
     @genotype.setter
     def genotype(self, Genotypes g):
         cdef int ret = bcf_update_genotypes(self.vcf.hdr, self.b, g._raw, self.vcf.n_samples * g.ploidy)
         if ret < 0:
             raise Exception("error setting genotypes with: %s" % g)
+        self._clear_gt_cache()
 
     property genotypes:
         """genotypes returns a list for each sample Indicating the allele and phasing.
@@ -1601,59 +1605,59 @@ cdef class Variant(object):
             if self.vcf.n_samples == 0: return None
             if self._genotypes is not None:
               return self._genotypes
-            cdef int32_t *gts = NULL
-            cdef int i, j, nret, off = 0, ndst = 0, k = 0, phase_idx
+            cdef _FormatBuffer buf = _FormatBuffer()
+            cdef int32_t *gts
+            cdef int i, j, nret, k, phase_idx
             cdef int n_samples = self.vcf.n_samples
-            #self._genotypes = []
-            nret = bcf_get_genotypes(self.vcf.hdr, self.b, &gts, &ndst)
+            nret = buf.read(self, "GT", BCF_HT_INT)
+            gts = <int32_t *>buf.data
             if nret < 0:
                 raise Exception("error parsing genotypes")
             nret /= n_samples
-            self._genotypes = [[] for _ in range(n_samples)]
+            result = [[] for _ in range(n_samples)]
 
             for i in range(n_samples):
               k = i * nret
               for j in range(nret):
-                  #assert k + j < ndst
                   if bcf_gt_is_missing(gts[k + j]):
-                      self._genotypes[i].append(-1)
+                      result[i].append(-1)
                       continue
                   if gts[k + j] == bcf_int32_vector_end:
                       break
-                  self._genotypes[i].append(bcf_gt_allele(gts[k + j]))
+                  result[i].append(bcf_gt_allele(gts[k + j]))
               phase_idx = k
               if nret > 1 and gts[k + 1] != bcf_int32_vector_end:
                   phase_idx += 1
-              self._genotypes[i].append(
+              result[i].append(
                     bool(bcf_gt_is_phased(gts[phase_idx])))
 
-            stdlib.free(gts)
-            return self._genotypes
+            self._genotypes = result
+            return result
 
         def __set__(self, gts):
-            cdef int n_samples = self.vcf.n_samples
+            cdef int n_samples = self.vcf.n_samples, nret
+            # The caller may already have edited the cached list in place.
+            self._genotypes = None
             if len(gts) != n_samples:
                 raise Exception("genotypes: must set with a number of gts equal the number of samples in the vcf")
             elif len(gts) == 0:
                 nret = 0
             else:
                 nret = max(len(gt)-1 for gt in gts)
-            cdef int * cgts = <int *>stdlib.malloc(sizeof(int) * nret * n_samples)
-            cdef int i, j, k
-            self._genotypes = None
-
+            if n_samples and nret > INT_MAX // n_samples:
+                raise ValueError("too many genotype values for htslib")
+            cdef int ret, i, j
+            cdef np.ndarray[np.int32_t, ndim=2] cgts = np.empty((n_samples, nret), dtype=np.int32)
             for i in range(n_samples):
-                k = i * nret
                 for j in range(nret):
-                    if j == len(gts[i]) - 1:
-                        cgts[k + j] = bcf_int32_vector_end #bcf_gt_phased(-1)
-                        break
+                    if j >= len(gts[i]) - 1:
+                        cgts[i, j] = bcf_int32_vector_end
                     else:
-                        cgts[k + j] = bcf_gt_phased(gts[i][j]) if gts[i][-1] else bcf_gt_unphased(gts[i][j])
-            ret = bcf_update_genotypes(self.vcf.hdr, self.b, cgts, n_samples * nret)
+                        cgts[i, j] = bcf_gt_phased(gts[i][j]) if gts[i][-1] else bcf_gt_unphased(gts[i][j])
+            ret = bcf_update_genotypes(self.vcf.hdr, self.b, <int32_t *>cgts.data, n_samples * nret)
             if ret < 0:
                 raise Exception("error setting genotypes with: %s" % gts)
-            stdlib.free(cgts)
+            self._clear_gt_cache()
 
     def set_pos(self, int pos0):
         """
@@ -1667,6 +1671,8 @@ cdef class Variant(object):
         set the format field given by name..
         data must be a numpy array of type float, int or string (fixed length ASCII np.bytes_)
         """
+        cdef bytes tag = to_bytes(name)
+        cdef const char *key = tag
         cdef int n_samples = self.vcf.n_samples
         if len(data) % n_samples != 0:
             raise Exception("format: len(data) must be a multiple of number of samples in vcf.")
@@ -1683,7 +1689,7 @@ cdef class Variant(object):
             if len((<object>data).shape) > 1:
                 size *= data.shape[1]
             aint = data.astype(np.int32).reshape((size,))
-            ret = bcf_update_format_int32(self.vcf.hdr, self.b, to_bytes(name), &aint[0], size)
+            ret = bcf_update_format_int32(self.vcf.hdr, self.b, tag, &aint[0], size)
         elif np.issubdtype(data.dtype, np.floating):
             size = data.shape[0]
             if len((<object>data).shape) > 1:
@@ -1693,7 +1699,7 @@ cdef class Variant(object):
             for i in range(size):
                 if isnan[i]:
                     bcf_float_set(&afloat[i], bcf_float_missing)
-            ret = bcf_update_format_float(self.vcf.hdr, self.b, to_bytes(name), &afloat[0], size)
+            ret = bcf_update_format_float(self.vcf.hdr, self.b, tag, &afloat[0], size)
         elif np.issubdtype(data.dtype, np.bytes_):
             if len((<object>data).shape) > 1:
                 raise Exception("Setting string type format fields with number>1 are currently not supported")
@@ -1701,11 +1707,24 @@ cdef class Variant(object):
                 data = np.ascontiguousarray(data)
             size = data.nbytes
             bytesp = <char *>data.data
-            ret = bcf_update_format(self.vcf.hdr, self.b, to_bytes(name), bytesp, size, BCF_HT_STR)
+            ret = bcf_update_format(self.vcf.hdr, self.b, tag, bytesp, size, BCF_HT_STR)
         else:
             raise Exception("format: currently only float, int and string (fixed length ASCII np.bytes_) numpy arrays are supported. got %s", data.dtype)
         if ret < 0:
             raise Exception("error (%d) setting format with: %s" % (ret, data[:100]))
+        if strcmp(key, "GT") == 0:
+            self._clear_gt_cache()
+        elif strcmp(key, "AD") == 0:
+            self._gt_ref_depths = None
+            self._gt_alt_depths = None
+        elif strcmp(key, "RO") == 0:
+            self._gt_ref_depths = None
+        elif strcmp(key, "AO") == 0:
+            self._gt_alt_depths = None
+        elif strcmp(key, "GQ") == 0:
+            self._gt_quals = None
+        elif strcmp(key, "PL") == 0 or strcmp(key, "GL") == 0:
+            self._gt_likelihoods = None
 
     property gt_types:
         """gt_types returns a numpy array indicating the type of each sample.
@@ -1713,42 +1732,52 @@ cdef class Variant(object):
         HOM_REF=0, HET=1. For `gts012=True` HOM_ALT=2, UNKNOWN=3
         """
         def __get__(self):
-            cdef int ndst = 0, ngts, n, i, nper, j = 0, k = 0, phase_idx
+            cdef int ngts, n, i, nper, j = 0, k = 0, phase_idx
             cdef int a
+            cdef int32_t *raw
+            cdef np.ndarray[np.int32_t, ndim=1] indices
+            cdef np.ndarray[np.npy_bool, ndim=1] phased
+            cdef _FormatBuffer buf
             if self.vcf.n_samples == 0:
                 return np.array([])
             if self._gt_types == NULL:
-                self._gt_phased = <int *>stdlib.malloc(sizeof(int) * self.vcf.n_samples)
-                ngts = bcf_get_genotypes(self.vcf.hdr, self.b, &self._gt_types, &ndst)
+                buf = _FormatBuffer()
+                ngts = buf.read(self, "GT", BCF_HT_INT)
                 if ngts < 0:
                     raise Exception("error parsing genotypes; they may be absent from this record")
-                nper = int(ngts / self.vcf.n_samples)
-                self._ploidy = nper
-                self._gt_idxs = <int *>stdlib.malloc(sizeof(int) * self.vcf.n_samples * nper)
-                if ngts == 0 or nper == 0:
+                nper = ngts // self.vcf.n_samples
+                if nper == 0:
+                    self._ploidy = 0
                     return np.array([])
-                for i in range(0, ngts, nper):
+                raw = <int32_t *>buf.data
+                indices = np.empty(ngts, dtype=np.int32)
+                phased = np.empty(self.vcf.n_samples, dtype=np.bool_)
+                for j in range(self.vcf.n_samples):
+                    i = j * nper
                     for k in range(i, i + nper):
-                        a = self._gt_types[k]
+                        a = raw[k]
                         if a >= 0:
-                            self._gt_idxs[k] = bcf_gt_allele(a)
+                            indices[k] = bcf_gt_allele(a)
                         else:
-                            self._gt_idxs[k] = a
+                            indices[k] = a
 
                     phase_idx = i
-                    if nper > 1 and self._gt_types[i + 1] != bcf_int32_vector_end:
+                    if nper > 1 and raw[i + 1] != bcf_int32_vector_end:
                         phase_idx += 1
-                    self._gt_phased[j] = self._gt_types[i] > 0 and <int>bcf_gt_is_phased(
-                        self._gt_types[phase_idx])
-                    j += 1
+                    phased[j] = raw[i] > 0 and <int>bcf_gt_is_phased(
+                        raw[phase_idx])
 
                 if self.vcf.gts012:
-                    n = as_gts(self._gt_types, self.vcf.n_samples, nper, self.vcf.strict_gt, 2, 3)
+                    n = as_gts(raw, self.vcf.n_samples, nper, self.vcf.strict_gt, 2, 3)
                 else:
-                    n = as_gts(self._gt_types, self.vcf.n_samples, nper, self.vcf.strict_gt, 3, 2)
-            cdef np.npy_intp shape[1]
-            shape[0] = <np.npy_intp> self.vcf.n_samples
-            return np.PyArray_SimpleNewFromData(1, shape, np.NPY_INT32, self._gt_types)
+                    n = as_gts(raw, self.vcf.n_samples, nper, self.vcf.strict_gt, 3, 2)
+
+                self._gt_idxs = indices
+                self._gt_phased = phased
+                self._ploidy = nper
+                self._gt_buffer = buf
+                self._gt_types = raw
+            return self._gt_buffer.array(self.vcf.n_samples)
 
     property ploidy:
         """get the ploidy of each sample for the given record."""
@@ -1757,143 +1786,105 @@ cdef class Variant(object):
                 self.gt_types
             return self._ploidy
 
+    cdef _phred_ll(self, int offset):
+        cdef int nret, i, nper
+        cdef int32_t *pls
+        cdef _FormatBuffer buf = self._gt_likelihoods
+        if self.vcf.n_samples == 0:
+            return []
+        if buf is None:
+            buf = _FormatBuffer()
+            nret = buf.read(self, "PL", BCF_HT_INT)
+            if nret < 0:
+                nret = buf.read(self, "GL", BCF_HT_REAL)
+                if nret <= 0:
+                    return [] if offset == 0 else np.empty(0, np.int32)
+            else:
+                pls = <int32_t *>buf.data
+                for i in range(nret):
+                    if pls[i] < 0:
+                        pls[i] = INT32_MAX
+            self._gt_likelihoods = buf
+
+        nper = buf.count // self.vcf.n_samples
+        values = buf.array(buf.count)
+        if nper > 1:
+            values = values[offset::nper]
+        if buf.typenum == np.NPY_FLOAT32:
+            return _gls_to_pls(values)
+        return values
+
     property gt_phred_ll_homref:
         """get the PL of Hom ref for each sample as a numpy array."""
         def __get__(self):
-            if self.vcf.n_samples == 0:
-                return []
-            cdef int ndst = 0, nret=0, n, i, j, nper
-
-            cdef int imax = np.iinfo(np.int32(0)).max
-
-            if self._gt_pls == NULL and self._gt_gls == NULL:
-                nret = bcf_get_format_int32(self.vcf.hdr, self.b, "PL", &self._gt_pls, &ndst)
-                if nret < 0:
-                    nret = bcf_get_format_float(self.vcf.hdr, self.b, "GL", &self._gt_gls, &ndst)
-                    if nret < 0:
-                        return []
-                    # missing/vector-end GLs are translated to imax by _gls_to_pls
-                else:
-                    for i in range(nret):
-                        if self._gt_pls[i] < 0:
-                            self._gt_pls[i] = imax
-
-                self._gt_nper = int(nret / self.vcf.n_samples)
-            cdef np.npy_intp shape[1]
-            shape[0] = <np.npy_intp> self._gt_nper * self.vcf.n_samples
-            if self._gt_pls != NULL:
-                pls = np.PyArray_SimpleNewFromData(1, shape, np.NPY_INT32,
-                        self._gt_pls)[::self._gt_nper]
-                return pls
-            else:
-                gls = np.PyArray_SimpleNewFromData(1, shape, np.NPY_FLOAT32,
-                        self._gt_gls)[::self._gt_nper]
-                return _gls_to_pls(gls)
+            return self._phred_ll(0)
 
     property gt_phred_ll_het:
         """get the PL of het for each sample as a numpy array."""
         def __get__(self):
-            if self.vcf.n_samples == 0:
-                return []
-            if self._gt_pls == NULL and self._gt_gls == NULL:
-                # NOTE: the missing values for all homref, het, homalt are set
-                # by this call.
-                self.gt_phred_ll_homref
-            cdef np.npy_intp shape[1]
-            shape[0] = <np.npy_intp> self._gt_nper * self.vcf.n_samples
-            if self._gt_pls != NULL:
-                if self._gt_nper > 1:
-                    ret = np.PyArray_SimpleNewFromData(1, shape, np.NPY_INT32, self._gt_pls)[1::self._gt_nper]
-                    return ret
-
-                return np.PyArray_SimpleNewFromData(1, shape, np.NPY_INT32, self._gt_pls)
-            else:
-                if self._gt_nper > 1:
-                    gls = np.PyArray_SimpleNewFromData(1, shape, np.NPY_FLOAT32,
-                            self._gt_gls)[1::self._gt_nper]
-                else:
-                    gls = np.PyArray_SimpleNewFromData(1, shape, np.NPY_FLOAT32, self._gt_gls)
-                return _gls_to_pls(gls)
+            return self._phred_ll(1)
 
     property gt_phred_ll_homalt:
         """get the PL of hom_alt for each sample as a numpy array."""
         def __get__(self):
-            if self.vcf.n_samples == 0:
-                return []
-            if self._gt_pls == NULL and self._gt_gls == NULL:
-                self.gt_phred_ll_homref
-            cdef np.npy_intp shape[1]
-            shape[0] = <np.npy_intp> self._gt_nper * self.vcf.n_samples
-            if self._gt_pls != NULL:
-                if self._gt_nper > 1:
-                    return np.PyArray_SimpleNewFromData(1, shape, np.NPY_INT32,
-                            self._gt_pls)[2::self._gt_nper]
-                return np.PyArray_SimpleNewFromData(1, shape, np.NPY_INT32, self._gt_pls)
-            else:
-                if self._gt_nper > 1:
-                    gls = np.PyArray_SimpleNewFromData(1, shape, np.NPY_FLOAT32,
-                            self._gt_gls)[2::self._gt_nper]
-                else:
-                    gls = np.PyArray_SimpleNewFromData(1, shape, np.NPY_FLOAT32,
-                            self._gt_gls)
-                return _gls_to_pls(gls)
+            return self._phred_ll(2)
 
     property gt_ref_depths:
         """get the count of reference reads for a diploid sample as a numpy array."""
         def __get__(self):
-            cdef int ndst, nret = 0, n, i, j = 0, nper = 0
+            cdef int nret, i, j = 0, nper
+            cdef _FormatBuffer buf = self._gt_ref_depths
+            cdef int32_t *depths
             if self.vcf.n_samples == 0:
                 return []
-            if self._gt_ref_depths == NULL:
-                ndst = 0
+            if buf is None:
+                buf = _FormatBuffer()
                 # GATK
-                nret = bcf_get_format_int32(self.vcf.hdr, self.b, "AD", &self._gt_ref_depths, &ndst)
+                nret = buf.read(self, "AD", BCF_HT_INT)
+                depths = <int32_t *>buf.data
                 if nret > 0:
-                    nper = int(nret / self.vcf.n_samples)
+                    nper = nret // self.vcf.n_samples
                     if nper == 1:
-                        stdlib.free(self._gt_ref_depths); self._gt_ref_depths = NULL
                         return -1 + np.zeros(self.vcf.n_samples, np.int32)
 
                     for i in range(0, nret, nper):
-                        self._gt_ref_depths[j] = self._gt_ref_depths[i]
+                        depths[j] = depths[i]
                         j += 1
                 elif nret == -1:
                     # Freebayes
                     # RO has to be 1:1
-                    nret = bcf_get_format_int32(self.vcf.hdr, self.b, "RO", &self._gt_ref_depths, &ndst)
-                    if nret < 0:
-                        stdlib.free(self._gt_ref_depths); self._gt_ref_depths = NULL
+                    nret = buf.read(self, "RO", BCF_HT_INT)
+                    depths = <int32_t *>buf.data
+                    if nret <= 0:
                         return -1 + np.zeros(self.vcf.n_samples, np.int32)
                 # TODO: add new vcf standard.
                 else:
-                    stdlib.free(self._gt_ref_depths); self._gt_ref_depths = NULL
                     return -1 + np.zeros(self.vcf.n_samples, np.int32)
 
                 for i in range(self.vcf.n_samples):
-                    if self._gt_ref_depths[i] < 0:
-                        self._gt_ref_depths[i] = -1
-            else:
-                pass
+                    if depths[i] < 0:
+                        depths[i] = -1
+                self._gt_ref_depths = buf
 
-            cdef np.npy_intp shape[1]
-            shape[0] = <np.npy_intp> self.vcf.n_samples
-            return np.PyArray_SimpleNewFromData(1, shape, np.NPY_INT32, self._gt_ref_depths)
+            return buf.array(self.vcf.n_samples)
 
     property gt_alt_depths:
         """get the count of alternate reads for a diploid sample as a numpy array."""
         def __get__(self):
-            cdef int ndst, nret = 0, n, i, j = 0, k = 0, nper = 0
+            cdef int nret, i, j = 0, k, nper
             cdef int32_t depth, total
+            cdef _FormatBuffer buf = self._gt_alt_depths
+            cdef int32_t *depths
             if self.vcf.n_samples == 0:
                 return []
-            if self._gt_alt_depths == NULL:
-                ndst = 0
+            if buf is None:
+                buf = _FormatBuffer()
                 # GATK
-                nret = bcf_get_format_int32(self.vcf.hdr, self.b, "AD", &self._gt_alt_depths, &ndst)
+                nret = buf.read(self, "AD", BCF_HT_INT)
+                depths = <int32_t *>buf.data
                 if nret > 0:
-                    nper = int(nret / self.vcf.n_samples)
+                    nper = nret // self.vcf.n_samples
                     if nper == 1:
-                        stdlib.free(self._gt_alt_depths); self._gt_alt_depths = NULL
                         return (-1 + np.zeros(self.vcf.n_samples, np.int32))
 
                     for i in range(0, nret, nper):
@@ -1902,43 +1893,42 @@ cdef class Variant(object):
                         # makes the total unknown instead of being added to it.
                         total = 0
                         for k in range(1, nper):
-                            depth = self._gt_alt_depths[i+k]
+                            depth = depths[i+k]
                             if depth < 0:
                                 total = -1
                                 break
                             total += depth
-                        self._gt_alt_depths[j] = total
+                        depths[j] = total
                         j += 1
 
                 elif nret == -1:
                     # Freebayes
-                    nret = bcf_get_format_int32(self.vcf.hdr, self.b, "AO", &self._gt_alt_depths, &ndst)
-                    nper = int(nret / self.vcf.n_samples)
-                    if nret < 0:
-                        stdlib.free(self._gt_alt_depths); self._gt_alt_depths = NULL
+                    nret = buf.read(self, "AO", BCF_HT_INT)
+                    depths = <int32_t *>buf.data
+                    if nret <= 0:
                         return -1 + np.zeros(self.vcf.n_samples, np.int32)
+                    nper = nret // self.vcf.n_samples
                     for i in range(0, nret, nper):
                         total = 0
                         for k in range(nper):
-                            depth = self._gt_alt_depths[i+k]
+                            depth = depths[i+k]
                             if depth < 0:
                                 total = -1
                                 break
                             total += depth
-                        self._gt_alt_depths[j] = total
+                        depths[j] = total
                         j += 1
                 else:
-                    stdlib.free(self._gt_alt_depths); self._gt_alt_depths = NULL
                     return -1 + np.zeros(self.vcf.n_samples, np.int32)
 
                 # TODO: add new vcf standard.
+                self._gt_alt_depths = buf
+            depths = <int32_t *>buf.data
             for i in range(self.vcf.n_samples):
-                if self._gt_alt_depths[i] < 0:
-                    self._gt_alt_depths[i] = -1
+                if depths[i] < 0:
+                    depths[i] = -1
 
-            cdef np.npy_intp shape[1]
-            shape[0] = <np.npy_intp> self.vcf.n_samples
-            return np.PyArray_SimpleNewFromData(1, shape, np.NPY_INT32, self._gt_alt_depths)
+            return buf.array(self.vcf.n_samples)
 
     property gt_alt_freqs:
         """get the freq of alternate reads for a diploid sample as a numpy array."""
@@ -1973,24 +1963,21 @@ cdef class Variant(object):
         def __get__(self):
             if self.vcf.n_samples == 0:
                 return []
-            cdef int ndst = 0, nret, n, i
-            cdef int *gq
-            cdef np.ndarray[np.float32_t, ndim=1] a
-            if self._gt_quals == NULL and self._int_gt_quals == NULL:
-                nret = bcf_get_format_int32(self.vcf.hdr, self.b, "GQ", &self._int_gt_quals, &ndst)
-                if nret == -2: # defined as int
-                    ndst = 0
-                    nret = bcf_get_format_float(self.vcf.hdr, self.b, "GQ", &self._gt_quals, &ndst)
-                if nret < 0 and nret != -2:
+            cdef _FormatBuffer buf = self._gt_quals
+            cdef int nret
+            if buf is None:
+                buf = _FormatBuffer()
+                nret = buf.read(self, "GQ", BCF_HT_INT)
+                if nret == -2:
+                    nret = buf.read(self, "GQ", BCF_HT_REAL)
+                if nret <= 0:
                     return -1.0 + np.zeros(self.vcf.n_samples, np.float32)
-            cdef np.npy_intp shape[1]
-            shape[0] = <np.npy_intp> self.vcf.n_samples
-            if self._int_gt_quals != NULL:
-                a = np.PyArray_SimpleNewFromData(1, shape, np.NPY_INT32, self._int_gt_quals).astype(np.float32)
+                self._gt_quals = buf
+            a = buf.array(self.vcf.n_samples)
+            if buf.typenum == np.NPY_INT32:
+                a = a.astype(np.float32)
                 a[a < 0] = -1
             else:
-                a = np.PyArray_SimpleNewFromData(1, shape, np.NPY_FLOAT32, self._gt_quals)
-                # this take up 10% of the total vcf parsing time. fix!!
                 a[np.isnan(a)] = -1
             return a
 
@@ -2014,13 +2001,11 @@ cdef class Variant(object):
     property gt_phases:
         """get a boolean indicating whether each sample is phased as a numpy array."""
         def __get__(self):
-            # run for side-effect
-            if self._gt_phased == NULL:
+            if self._gt_phased is None:
                 self.gt_types
-            cdef np.npy_intp shape[1]
-            shape[0] = <np.npy_intp> self.vcf.n_samples
-
-            return np.PyArray_SimpleNewFromData(1, shape, np.NPY_INT32, self._gt_phased).astype(bool)
+                if self._gt_phased is None:
+                    return np.zeros(self.vcf.n_samples, dtype=np.bool_)
+            return self._gt_phased.copy()
 
     property REF:
         "the reference allele."

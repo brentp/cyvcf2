@@ -537,6 +537,20 @@ def test_different_index():
         s += 1
     assert s == 1
 
+def test_vcf_region_with_explicit_index_without_extension(tmp_path):
+    source = Path(HERE) / "multi-contig.vcf.gz"
+    vcf_path = tmp_path / "sample.vcf.gz"
+    index_path = tmp_path / "explicit-index"
+    vcf_path.write_bytes(source.read_bytes())
+    index_path.write_bytes(source.with_suffix(".gz.tbi").read_bytes())
+
+    with VCF(str(source)) as reader:
+        expected = [variant.POS for variant in reader("19")]
+    assert expected
+    with VCF(str(vcf_path)) as reader:
+        reader.set_index(str(index_path))
+        assert [variant.POS for variant in reader("19")] == expected
+
 def test_var_type():
     v = VCF(VCF_PATH)
     variant = next(v)

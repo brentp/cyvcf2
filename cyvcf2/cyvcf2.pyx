@@ -452,6 +452,9 @@ cdef class VCF(HTSFile):
             raise Exception("unable to update to header")
 
     def set_index(self, index_path=""):
+        if self.hts == NULL:
+            raise ValueError("cannot set an index on a closed VCF")
+
         # Clear any existing indexes
         if self.idx != NULL:
             tbx_destroy(self.idx)
@@ -460,16 +463,14 @@ cdef class VCF(HTSFile):
             hts_idx_destroy(self.hidx)
             self.hidx = NULL
 
-        if index_path.endswith(".tbi"):
+        # A remote index URL can end in a query string rather than its
+        # extension. Use the open data stream to select the index reader.
+        if self.hts.format.format == vcf:
             self.idx = tbx_index_load2(to_bytes(self.fname), to_bytes(index_path))
-            if self.idx != NULL:
-                return
-
-        self.hidx = hts_idx_load2(to_bytes(self.fname), to_bytes(index_path))
-        if self.hidx == NULL:
-            self.idx = tbx_index_load2(to_bytes(self.fname), to_bytes(index_path))
+        else:
+            self.hidx = hts_idx_load2(to_bytes(self.fname), to_bytes(index_path))
         if self.hidx == NULL and self.idx == NULL:
-          raise OSError("unable to open index:'%s' for '%s'" % (index_path, self.fname))
+            raise OSError("unable to open index:'%s' for '%s'" % (index_path, self.fname))
 
     def _bcf_region(VCF self, region):
         if self.hidx == NULL:

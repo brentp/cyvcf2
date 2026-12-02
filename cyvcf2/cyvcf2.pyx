@@ -754,7 +754,13 @@ cdef class VCF(HTSFile):
             return [str(self.hdr.samples[i].decode('utf-8')) for i in range(self.n_samples)]
 
     property raw_header:
-        "string of the raw header from the VCF"
+        """The current VCF header serialized as text.
+
+        Read this before iterating over records to avoid header entries
+        inferred during iteration. For example, HTSlib can add a contig
+        declaration when a record refers to an undeclared contig. The text
+        is serialized from the parsed header, rather than copied verbatim.
+        """
         def __get__(self):
             cdef kstring_t s
             s.s, s.l, s.m = NULL, 0, 0

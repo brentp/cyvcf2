@@ -19,8 +19,9 @@ Fast Python **(3.9+)** parsing of VCF and BCF including region-queries.
 cyvcf2 is a cython wrapper around [htslib](https://github.com/samtools/htslib) built for fast parsing of [Variant Call Format](https://en.m.wikipedia.org/wiki/Variant_Call_Format) (VCF) files.
 
 Attributes like `variant.gt_ref_depths` work for diploid samples and return a numpy array directly so they are immediately ready for downstream use.
-**note** that the array is backed by the underlying C data, so, once `variant` goes out of scope. The array will contain nonsense.
-To persist a copy, use: `cpy = np.array(variant.gt_ref_depths)` instead of just `arr = variant.gt_ref_depths`.
+Arrays such as `variant.gt_types` and `variant.gt_ref_depths` keep their backing memory alive after the Variant goes out of scope.
+After editing genotypes or a FORMAT field, read the property again for the updated values. Previously returned arrays keep their values.
+Use `.copy()` to modify an array independently of other views from the same record.
 
 Example
 =======

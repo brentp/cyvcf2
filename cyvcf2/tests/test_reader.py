@@ -868,6 +868,75 @@ def test_set_format_str_bytes_number3():
     with pytest.raises(Exception):
         v.set_format("STR", contents)
 
+
+@pytest.mark.parametrize("setter", ["genotypes", "genotype", "set_format"])
+def test_gt_cache_after_edit(setter):
+    with VCF(os.path.join(HERE, "test-format-string.vcf"), gts012=True) as reader:
+        v = next(reader)
+        held = v.gt_types[::-1]
+        assert held.tolist() == [2, 0]
+        assert v.genotypes == [[0, 0, False], [1, 1, True]]
+        assert v.ploidy == 2
+        assert v.call_rate == 1.0
+        assert v.gt_phases.tolist() == [False, True]
+
+        if setter == "genotypes":
+            v.genotypes = [[-1, False], [1, False]]
+        elif setter == "genotype":
+            donor = next(reader)
+            donor.genotypes = [[-1, False], [1, False]]
+            v.genotype = donor.genotype
+        else:
+            v.set_format(b"GT", np.array([0, 4], dtype=np.int32))
+
+        assert get_gt_str(v) == [".", "1"]
+        assert v.gt_types.tolist() == [3, 2]
+        assert v.ploidy == 1
+        assert v.genotypes == [[-1, False], [1, False]]
+        assert v.gt_bases.tolist() == [".", "G"]
+        assert v.gt_phases.tolist() == [False, False]
+        assert v.num_called == v.num_unknown == v.num_hom_alt == 1
+        assert v.num_het == v.num_hom_ref == 0
+        assert v.call_rate == 0.5
+        assert v.aaf == 1.0
+        current = v.gt_types
+    del v
+    assert held.tolist() == [2, 0]
+    assert current.tolist() == [3, 2]
+
+
+@pytest.mark.parametrize("tag,number,typ,initial,updated,attrs,before,after", [
+    ("AD", "R", "Integer", [[3, 4], [5, 6]], [[11, 12], [13, 14]],
+     ("gt_ref_depths", "gt_alt_depths", "gt_depths"), [[3, 5], [4, 6], [7, 11]],
+     [[11, 13], [12, 14], [23, 27]]),
+    ("RO", "1", "Integer", [3, 5], [11, 13], ("gt_ref_depths",), [[3, 5]], [[11, 13]]),
+    ("AO", "A", "Integer", [4, 6], [12, 14], ("gt_alt_depths",), [[4, 6]], [[12, 14]]),
+    ("GQ", "1", "Integer", [7, 8], [21, 22], ("gt_quals",), [[7, 8]], [[21, 22]]),
+    ("GQ", "1", "Float", [7.5, 8], [21.5, 22], ("gt_quals",), [[7.5, 8]], [[21.5, 22]]),
+    ("PL", "G", "Integer", [[0, 3, 4], [5, 6, 0]], [[7, 8, 0], [0, 9, 10]],
+     ("gt_phred_ll_homref", "gt_phred_ll_het", "gt_phred_ll_homalt"),
+     [[0, 5], [3, 6], [4, 0]], [[7, 0], [8, 9], [0, 10]]),
+    ("GL", "G", "Float", [[0, -3, -4], [-5, -6, 0]], [[-7, -8, 0], [0, -9, -10]],
+     ("gt_phred_ll_homref", "gt_phred_ll_het", "gt_phred_ll_homalt"),
+     [[0, 50], [30, 60], [40, 0]], [[70, 0], [80, 90], [0, 100]]),
+])
+def test_format_cache_after_edit(tag, number, typ, initial, updated, attrs, before, after):
+    with VCF(os.path.join(HERE, "test-format-string.vcf")) as reader:
+        reader.add_format_to_header(dict(ID=tag, Number=number, Type=typ, Description=tag))
+        v = next(reader)
+        dtype = np.float32 if typ == "Float" else np.int32
+        v.set_format(tag, np.array(initial, dtype=dtype))
+        held = [getattr(v, attr) for attr in attrs]
+        assert [a.tolist() for a in held] == before
+        v.set_format(tag.encode(), np.array(updated, dtype=dtype))
+        current = [getattr(v, attr) for attr in attrs]
+        assert [a.tolist() for a in current] == after
+
+    del v
+    assert [a.tolist() for a in held] == before
+    assert [a.tolist() for a in current] == after
+
+
 def test_set_gts():
     vcf = VCF('{}/test-format-string.vcf'.format(HERE))
     v = next(vcf)

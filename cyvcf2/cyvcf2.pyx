@@ -201,6 +201,9 @@ cdef class HTSFile:
     cdef bytes fname
     cdef bytes mode
     cdef bint from_path
+    # file object we read from or write to: keep a reference so that it is
+    # not garbage collected (and its file descriptor closed) while in use.
+    cdef object file_obj
 
     cdef _open_htsfile(self, fname, mode):
         """Opens an htsfile for reading or writing.
@@ -237,6 +240,7 @@ cdef class HTSFile:
                 raise IOError('I/O operation on closed file')
             hf = hdopen(fname.fileno(), self.mode)
             self.hts = hts_hopen(hf, "<file>", self.mode)
+            self.file_obj = fname
             # .name can be TextIOWrapper
             try:
                 self.fname = to_bytes(fname.name)
@@ -266,6 +270,8 @@ cdef class HTSFile:
 
     def close(self):
         self._c_close()
+        # done with the file object: let it be released
+        self.file_obj = None
 
 cdef class VCF(HTSFile):
     """

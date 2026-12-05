@@ -5,6 +5,7 @@ import tempfile
 import sys
 import os
 import atexit
+import gc
 try:
   from pathlib import Path
 except ImportError:
@@ -1385,6 +1386,18 @@ def test_fd():
     v = next(vcf)
     assert np.all(v.gt_types == np.array([vcf.HOM_REF, vcf.HOM_REF, vcf.HET, vcf.HET, vcf.UNKNOWN]))
     fh.close()
+    vcf.close()
+
+
+def test_file_object_kept_open():
+    # the VCF keeps the file object alive: when it was garbage collected,
+    # its file descriptor was closed and reading failed (#187)
+    path = os.path.join(HERE, "test.vcf.gz")
+    expected = len(list(VCF(path)))
+
+    vcf = VCF(open(path))
+    gc.collect()
+    assert len(list(vcf)) == expected
     vcf.close()
 
 

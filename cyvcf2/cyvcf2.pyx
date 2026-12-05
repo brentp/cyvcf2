@@ -357,9 +357,11 @@ cdef class VCF(HTSFile):
 
         Parameters
         ----------
-        line: str
-            full vcf header line.
+        line: str or HREC
+            Full VCF header line or a record from an open reader's header_iter().
         """
+        if isinstance(line, HREC):
+            line = (<HREC>line)._as_header_line()
         ret = bcf_hdr_append(self.hdr, to_bytes(line))
         if ret != 0:
             raise Exception("couldn't add '%s' to header")
@@ -2281,6 +2283,18 @@ cdef class HREC(object):
         #bcf_hrec_destroy(self.hrec)
         self.hrec = NULL
         self.hdr = NULL
+
+    cdef _as_header_line(self):
+        cdef kstring_t line
+        line.s, line.l, line.m = NULL, 0, 0
+        if self.hrec == NULL:
+            raise ValueError("empty VCF header record")
+        try:
+            if bcf_hrec_format(self.hrec, &line) != 0:
+                raise MemoryError("could not format VCF header record")
+            return from_bytes(line.s).rstrip("\n")
+        finally:
+            ks_free(&line)
 
     @property
     def type(self):

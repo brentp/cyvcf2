@@ -264,6 +264,7 @@ cdef extern from "htslib/vcf.h":
 
     bcf_hrec_t *bcf_hdr_get_hrec(const bcf_hdr_t *hdr, int type, const char *key, const char *value, const char *str_class);
     void bcf_hrec_destroy(bcf_hrec_t *)
+    int bcf_hrec_format(const bcf_hrec_t *hrec, kstring_t *str);
     bcf_hrec_t *bcf_hdr_id2hrec(const bcf_hdr_t *hdr, int type, int idx, int rid);
     int bcf_hdr_add_hrec(bcf_hdr_t *hdr, bcf_hrec_t *hrec);
     void bcf_hdr_remove(bcf_hdr_t *hdr, int type, const char *key);

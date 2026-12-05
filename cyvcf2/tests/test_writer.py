@@ -1,11 +1,34 @@
 from io import StringIO
 
-from ..cyvcf2 import Writer
+from ..cyvcf2 import VCF, Writer
 
 try:
     from pathlib import Path
 except ImportError:
     from pathlib2 import Path  # python 2 backport
+
+
+def test_copy_header_records(tmp_path):
+    header = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=100>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    info = '##INFO=<ID=A,Number=1,Type=String,Description="With, comma",Source="example">'
+    fmt = '##FORMAT=<ID=B,Number=1,Type=Integer,Description="A value">'
+    source = tmp_path / "source.vcf"
+    source.write_text(header.replace("#CHROM", f"{info}\n{fmt}\n#CHROM"))
+    template = tmp_path / "template.vcf"
+    template.write_text(header)
+    output = tmp_path / "output.bcf"
+    with VCF(source) as reader, VCF(template) as tmpl, Writer(output, tmpl) as writer:
+        for field in reader.header_iter():
+            if field.type in ("INFO", "FORMAT"):
+                writer.add_to_header(field)
+
+    with VCF(output) as merged:
+        assert info in merged.raw_header
+        assert fmt in merged.raw_header
 
 
 class TestFileModeInference:

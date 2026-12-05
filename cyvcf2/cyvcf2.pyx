@@ -475,20 +475,25 @@ cdef class VCF(HTSFile):
         """Check whether a nonempty region can be queried through the index.
 
         A valid region can contain no records. This check does not read any
-        records or advance the reader. An index is required.
+        records or advance the reader. An index is required. For tabix-indexed
+        VCFs, the contig must appear in the index.
         """
         if not region:
             return False
-
+        if self.hts == NULL:
+            raise OSError("cannot validate a region on a closed VCF")
+        if self.fname is None and self.hidx == NULL and self.idx == NULL:
+            raise OSError("an index must be set for a VCF opened without a filename")
         self._open_index()
+        if self.hidx == NULL and self.idx == NULL:
+            raise OSError("unable to open index for %s" % self.fname)
+
         cdef bytes encoded = to_bytes(region)
         cdef hts_itr_t *itr
         if self.hidx != NULL:
             itr = bcf_itr_querys(self.hidx, self.hdr, encoded)
-        elif self.idx != NULL:
-            itr = tbx_itr_querys(self.idx, encoded)
         else:
-            raise OSError("unable to open index for %s" % self.fname)
+            itr = tbx_itr_querys(self.idx, encoded)
 
         if itr == NULL:
             return False

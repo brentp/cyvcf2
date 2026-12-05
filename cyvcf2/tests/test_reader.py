@@ -762,6 +762,16 @@ def test_vcf_no_intervals():
         assert "no intervals found" in str(w[-1].message)
     assert len(l) == 0, len(l)
 
+@pytest.mark.parametrize("filename", ["multi-contig.bcf", "multi-contig.vcf.gz"])
+def test_validate_region(filename):
+    with VCF(f"{HERE}/{filename}") as vcf:
+        assert vcf.validate_region("19:111-111")
+        assert vcf.validate_region("19:1000000-1000001")
+        assert not vcf.validate_region("19:111-letters")
+        assert not vcf.validate_region("not_a_chrom")
+        assert next(vcf("19:111-111")).POS == 111
+
+
 def test_issue12():
     fields = "ADP_ALL ADPD ADPO ADP_PASS ADPR AFR AMBIG BMF_PASS BMF_QUANT AF_FAILED FA_FAILED FM_FAILED FP_FAILED FR_FAILED MD_FAILED IMPROPER MQ_FAILED OVERLAP PV_FAILED QSS".split()
 

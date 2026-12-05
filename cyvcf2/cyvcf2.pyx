@@ -358,7 +358,7 @@ cdef class VCF(HTSFile):
         Parameters
         ----------
         line: str or HREC
-            Full VCF header line or a record from an open reader's header_iter().
+            Full VCF header line or a record from a reader's header_iter().
         """
         if isinstance(line, HREC):
             line = (<HREC>line)._as_header_line()
@@ -616,7 +616,7 @@ cdef class VCF(HTSFile):
         """
         cdef int i
         for i in range(self.hdr.nhrec):
-            yield newHREC(self.hdr.hrec[i], self.hdr)
+            yield newHREC(self.hdr.hrec[i], self)
 
     def ibd(self, int nmax=-1):
         assert self.gts012
@@ -2265,15 +2265,15 @@ cdef class Variant(object):
                 self.b.qual = value
 
 
-cdef inline HREC newHREC(bcf_hrec_t *hrec, bcf_hdr_t *hdr):
+cdef inline HREC newHREC(bcf_hrec_t *hrec, VCF owner):
     cdef HREC h = HREC.__new__(HREC)
-    h.hdr = hdr
+    h.owner = owner
     h.hrec = hrec
     return h
 
 
 cdef class HREC(object):
-    cdef bcf_hdr_t *hdr
+    cdef VCF owner
     cdef bcf_hrec_t *hrec
 
     def __cinit__(HREC self):
@@ -2282,7 +2282,6 @@ cdef class HREC(object):
     def __dealloc__(self):
         #bcf_hrec_destroy(self.hrec)
         self.hrec = NULL
-        self.hdr = NULL
 
     cdef _as_header_line(self):
         cdef kstring_t line
@@ -2290,7 +2289,7 @@ cdef class HREC(object):
         if self.hrec == NULL:
             raise ValueError("empty VCF header record")
         try:
-            if bcf_hrec_format(self.hrec, &line) != 0:
+            if bcf_hrec_format(self.hrec, &line) != 0 or line.s == NULL:
                 raise MemoryError("could not format VCF header record")
             return from_bytes(line.s).rstrip("\n")
         finally:

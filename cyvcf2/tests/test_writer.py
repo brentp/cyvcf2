@@ -21,10 +21,10 @@ def test_copy_header_records(tmp_path):
     template = tmp_path / "template.vcf"
     template.write_text(header)
     output = tmp_path / "output.bcf"
-    with VCF(source) as reader, VCF(template) as tmpl, Writer(output, tmpl) as writer:
-        for field in reader.header_iter():
-            if field.type in ("INFO", "FORMAT"):
-                writer.add_to_header(field)
+    fields = [field for field in VCF(source).header_iter() if field.type in ("INFO", "FORMAT")]
+    with VCF(template) as tmpl, Writer(output, tmpl) as writer:
+        for field in fields:
+            writer.add_to_header(field)
 
     with VCF(output) as merged:
         assert info in merged.raw_header

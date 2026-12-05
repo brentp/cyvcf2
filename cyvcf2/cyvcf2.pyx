@@ -1750,6 +1750,36 @@ cdef class Variant(object):
             shape[0] = <np.npy_intp> self.vcf.n_samples
             return np.PyArray_SimpleNewFromData(1, shape, np.NPY_INT32, self._gt_types)
 
+    def sparse_genotypes(self, bint include_missing=True):
+        """Return non-reference genotype type codes and their sample indices.
+
+        The returned arrays use the same codes as `gt_types`, including its
+        `gts012` and `strict_gt` options. Set `include_missing=False` to
+        omit samples whose genotype type is UNKNOWN. Both arrays own their
+        data and remain valid after the record is released.
+        """
+        cdef np.ndarray dense = self.gt_types
+        cdef Py_ssize_t i, count = 0, n = dense.size
+        if n == 0:
+            return np.empty(0, dtype=np.int32), np.empty(0, dtype=np.intp)
+        cdef const int32_t[::1] types = dense
+        cdef int32_t unknown = self.vcf.UNKNOWN
+        for i in range(n):
+            if types[i] != 0 and (include_missing or types[i] != unknown):
+                count += 1
+
+        cdef np.ndarray values = np.empty(count, dtype=np.int32)
+        cdef np.ndarray indices = np.empty(count, dtype=np.intp)
+        cdef int32_t *out_values = <int32_t *>values.data
+        cdef np.npy_intp *out_indices = <np.npy_intp *>indices.data
+        cdef Py_ssize_t j = 0
+        for i in range(n):
+            if types[i] != 0 and (include_missing or types[i] != unknown):
+                out_values[j] = types[i]
+                out_indices[j] = i
+                j += 1
+        return values, indices
+
     property ploidy:
         """get the ploidy of each sample for the given record."""
         def __get__(self):

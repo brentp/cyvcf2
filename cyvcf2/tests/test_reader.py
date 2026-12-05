@@ -1438,6 +1438,28 @@ def test_invalid_header():
         VCF(p)
 
 
+@pytest.mark.parametrize("gts012", [False, True])
+def test_sparse_genotypes(tmp_path, gts012):
+    path = tmp_path / "genotypes.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=1,length=10>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\tC\tD\n"
+        "1\t1\t.\tA\tC\t.\t.\t.\tGT\t0/0\t0/1\t./.\t1/1\n"
+    )
+    with VCF(path, gts012=gts012) as vcf:
+        variant = next(vcf)
+        values, indices = variant.sparse_genotypes()
+        known_values, known_indices = variant.sparse_genotypes(include_missing=False)
+        het, unknown, hom_alt = vcf.HET, vcf.UNKNOWN, vcf.HOM_ALT
+        del variant
+        assert values.tolist() == [het, unknown, hom_alt]
+        assert indices.tolist() == [1, 2, 3]
+        assert known_values.tolist() == [het, hom_alt]
+        assert known_indices.tolist() == [1, 3]
+
+
 def test_genotypes():
     """
 . 1

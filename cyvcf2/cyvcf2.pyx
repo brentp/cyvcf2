@@ -1770,8 +1770,8 @@ cdef class Variant(object):
 
         cdef np.ndarray values = np.empty(count, dtype=np.int32)
         cdef np.ndarray indices = np.empty(count, dtype=np.intp)
-        cdef int32_t *out_values = <int32_t *>values.data
-        cdef np.npy_intp *out_indices = <np.npy_intp *>indices.data
+        cdef int32_t[::1] out_values = values
+        cdef np.npy_intp[::1] out_indices = indices
         cdef Py_ssize_t j = 0
         for i in range(n):
             if types[i] != 0 and (include_missing or types[i] != unknown):

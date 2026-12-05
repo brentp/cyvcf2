@@ -1439,25 +1439,44 @@ def test_invalid_header():
 
 
 @pytest.mark.parametrize("gts012", [False, True])
-def test_sparse_genotypes(tmp_path, gts012):
+@pytest.mark.parametrize("strict_gt", [False, True])
+def test_sparse_genotypes(tmp_path, gts012, strict_gt):
     path = tmp_path / "genotypes.vcf"
     path.write_text(
         "##fileformat=VCFv4.2\n"
         "##contig=<ID=1,length=10>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\tC\tD\n"
-        "1\t1\t.\tA\tC\t.\t.\t.\tGT\t0/0\t0/1\t./.\t1/1\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\tC\tD\tE\n"
+        "1\t1\t.\tA\tC\t.\t.\t.\tGT\t0/0\t0/1\t./.\t1/1\t0/.\n"
+        "1\t2\t.\tA\tC\t.\t.\t.\tGT\t0/0\t0/0\t0/0\t0/0\t0/0\n"
     )
-    with VCF(path, gts012=gts012) as vcf:
+    with VCF(path, gts012=gts012, strict_gt=strict_gt) as vcf:
         variant = next(vcf)
         values, indices = variant.sparse_genotypes()
         known_values, known_indices = variant.sparse_genotypes(include_missing=False)
         het, unknown, hom_alt = vcf.HET, vcf.UNKNOWN, vcf.HOM_ALT
         del variant
-        assert values.tolist() == [het, unknown, hom_alt]
-        assert indices.tolist() == [1, 2, 3]
+        assert values.tolist() == ([het, unknown, hom_alt, unknown] if strict_gt else [het, unknown, hom_alt])
+        assert indices.tolist() == ([1, 2, 3, 4] if strict_gt else [1, 2, 3])
         assert known_values.tolist() == [het, hom_alt]
         assert known_indices.tolist() == [1, 3]
+        vals, idxs = next(vcf).sparse_genotypes()
+        assert vals.dtype == np.int32 and idxs.dtype == np.intp
+        assert vals.size == idxs.size == 0
+
+
+def test_sparse_genotypes_no_samples(tmp_path):
+    path = tmp_path / "no_samples.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=1,length=10>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t1\t.\tA\tC\t.\t.\t.\n"
+    )
+    with VCF(path) as vcf:
+        vals, idxs = next(vcf).sparse_genotypes()
+    assert vals.dtype == np.int32 and idxs.dtype == np.intp
+    assert vals.size == idxs.size == 0
 
 
 def test_genotypes():

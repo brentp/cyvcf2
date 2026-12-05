@@ -270,6 +270,8 @@ cdef class HTSFile:
 
     def close(self):
         self._c_close()
+        # done with the file object: let it be released
+        self.file_obj = None
 
 cdef class VCF(HTSFile):
     """

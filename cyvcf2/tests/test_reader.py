@@ -6,6 +6,7 @@ import sys
 import os
 import atexit
 import gc
+import weakref
 try:
   from pathlib import Path
 except ImportError:
@@ -1399,6 +1400,21 @@ def test_file_object_kept_open():
     gc.collect()
     assert len(list(vcf)) == expected
     vcf.close()
+
+
+def test_file_object_released_on_close():
+    # close() drops the reference to the file object so it can be released
+    fh = open(os.path.join(HERE, "test.vcf.gz"))
+    ref = weakref.ref(fh)
+    vcf = VCF(fh)
+    del fh
+    assert ref() is not None
+    vcf.close()
+    gc.collect()
+    fh = ref()
+    if fh is not None:
+        fh.close()
+    assert fh is None
 
 
 def test_set_reference():

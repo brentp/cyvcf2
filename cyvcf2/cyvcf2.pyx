@@ -2233,14 +2233,30 @@ cdef class Variant(object):
             return from_bytes(b';'.join(bcf_hdr_int2id(self.vcf.hdr, BCF_DT_ID, self.b.d.flt[i]) for i in range(n)))
 
         def __set__(self, filters):
-            if isinstance(filters, basestring):
+            if filters is None:
+                filters = []
+            elif isinstance(filters, basestring):
                 filters = filters.split(";")
             cdef bcf_hdr_t *h = self.vcf.hdr
-            cdef int *flt_ids = <int *>stdlib.malloc(sizeof(int) * len(filters))
-            for i, fname in enumerate(filters):
-                flt_ids[i] = bcf_hdr_id2int(h, BCF_DT_ID, to_bytes(fname))
-            ret = bcf_update_filter(h, self.b, flt_ids, len(filters))
-            stdlib.free(flt_ids)
+            cdef int n = len(filters)
+            if n == 0:
+                ret = bcf_update_filter(h, self.b, NULL, 0)
+                if ret != 0:
+                    raise Exception("not able to set filter: %s", filters)
+                return
+            cdef int *flt_ids = <int *>stdlib.malloc(sizeof(int) * n)
+            if flt_ids == NULL:
+                raise MemoryError()
+            cdef int flt_id
+            try:
+                for i, fname in enumerate(filters):
+                    flt_id = bcf_hdr_id2int(h, BCF_DT_ID, to_bytes(fname))
+                    if flt_id < 0 or not bcf_hdr_idinfo_exists(h, BCF_HL_FLT, flt_id):
+                        raise KeyError("FILTER '%s' is not defined in header" % fname)
+                    flt_ids[i] = flt_id
+                ret = bcf_update_filter(h, self.b, flt_ids, n)
+            finally:
+                stdlib.free(flt_ids)
             if ret != 0:
                 raise Exception("not able to set filter: %s", filters)
 

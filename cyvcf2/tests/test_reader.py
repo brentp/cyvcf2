@@ -1637,3 +1637,45 @@ def test_missing_multiallelic_alt_depths(tmp_path):
     assert v.gt_alt_depths.tolist() == [-1, 6, -1]
     assert v.gt_depths.tolist() == [-1, 14, 8]
     assert np.allclose(v.gt_alt_freqs, [-1, 6 / 14, 0])
+
+
+def test_set_unknown_filter_raises(tmp_path):
+    # https://github.com/brentp/cyvcf2/issues/177: setting FILTER to a tag not
+    # declared as ##FILTER in the header must raise instead of storing id=-1
+    # and segfaulting on subsequent FILTER/FILTERS/str(v) access.
+    path = tmp_path / "filter.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n'
+        '##contig=<ID=1,length=1000>\n'
+        '##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##FILTER=<ID=LowQual,Description="Low quality">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        '1\t100\t.\tA\tG\t30\tLowQual\tDP=10\n'
+    )
+    with VCF(str(path)) as vcf:
+        v = next(vcf)
+        for bad in ("UNKNOWN_FLT", ["LowQual", "UNKNOWN_FLT"], "DP", ".", ""):
+            with pytest.raises(KeyError):
+                v.FILTER = bad
+            assert v.FILTER == "LowQual"
+            assert v.FILTERS == ["LowQual"]
+            assert "\tLowQual\t" in str(v)
+
+
+def test_set_filter_none_clears(tmp_path):
+    path = tmp_path / "filter_none.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.2\n'
+        '##contig=<ID=1,length=1000>\n'
+        '##FILTER=<ID=LowQual,Description="Low quality">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        '1\t100\t.\tA\tG\t30\tLowQual\t.\n'
+    )
+    with VCF(str(path)) as vcf:
+        v = next(vcf)
+        assert v.FILTER == "LowQual"
+        v.FILTER = None
+        assert v.FILTER is None
+        assert v.FILTERS == []
+        assert "\t.\t" in str(v)
+

@@ -2344,7 +2344,7 @@ cdef class INFO(object):
         okey = to_bytes(okey)
         cdef char *key = okey
         cdef bcf_info_t *info = bcf_get_info(self.hdr, self.b, key)
-        if info == NULL:
+        if info == NULL or info.vptr == NULL:
             raise KeyError(key)
         cdef int htype = bcf_hdr_id2type(self.hdr, BCF_HL_INFO, info.key)
         cdef int ret = bcf_update_info(self.hdr, self.b, key,NULL,0,htype)
@@ -2355,7 +2355,7 @@ cdef class INFO(object):
         # only support strings for now.
         if value is True or value is False:
 
-            ret = bcf_update_info_flag(self.hdr, self.b, to_bytes(key), b"", int(value))
+            ret = bcf_update_info_flag(self.hdr, self.b, to_bytes(key), NULL, int(value))
             if ret != 0:
                 raise Exception("not able to set: %s -> %s (%d)" % (key, value, ret))
 
@@ -2412,7 +2412,7 @@ cdef class INFO(object):
         okey = to_bytes(okey)
         cdef char *key = okey
         cdef bcf_info_t *info = bcf_get_info(self.hdr, self.b, key)
-        if info == NULL:
+        if info == NULL or info.vptr == NULL:
             raise KeyError(key)
         return self._getval(info, key)
 
@@ -2429,13 +2429,13 @@ cdef class INFO(object):
     def __next__(self):
         cdef bcf_info_t *info = NULL
         cdef char *name
-        while info == NULL:
-            if self._i >= self.b.n_info:
-                raise StopIteration
+        while self._i < self.b.n_info:
             info = &(self.b.d.info[self._i])
             self._i += 1
-        name = bcf_hdr_int2id(self.hdr, BCF_DT_ID, info.key)
-        return name.decode(), self._getval(info, name)
+            if info.vptr != NULL:
+                name = bcf_hdr_int2id(self.hdr, BCF_DT_ID, info.key)
+                return name.decode(), self._getval(info, name)
+        raise StopIteration
 
 
 # this function is copied verbatim from pysam/cbcf.pyx

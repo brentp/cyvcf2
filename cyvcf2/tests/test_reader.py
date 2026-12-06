@@ -1582,6 +1582,42 @@ def test_num_records_set_wrong_index():
     assert vcf.num_records == 115
     assert vcf.num_records != len(list(vcf))
 
+
+def test_set_index_csi_vcf_queries(tmp_path):
+    import shutil
+
+    src_vcf = os.path.join(HERE, "multi-contig.vcf.gz")
+    src_csi = os.path.join(HERE, "multi-contig.vcf.gz.csi")
+    dst_vcf = tmp_path / "data.vcf.gz"
+    custom_csi = tmp_path / "custom.csi"
+    shutil.copy(src_vcf, dst_vcf)
+    shutil.copy(src_csi, custom_csi)
+
+    with VCF(str(dst_vcf)) as vcf:
+        vcf.set_index(str(custom_csi))
+        assert vcf.num_records == 9
+        assert len(list(vcf())) == 9
+        assert len(list(vcf("19"))) == 2
+        assert len(list(vcf("20"))) == 6
+        assert len(list(vcf("X"))) == 1
+
+
+def test_bcf_region_nonstandard_extension(tmp_path):
+    import shutil
+
+    src_bcf = os.path.join(HERE, "multi-contig.bcf")
+    src_csi = os.path.join(HERE, "multi-contig.bcf.csi")
+    dst_bcf = tmp_path / "data.bcf.bgz"
+    dst_csi = tmp_path / "data.bcf.bgz.csi"
+    shutil.copy(src_bcf, dst_bcf)
+    shutil.copy(src_csi, dst_csi)
+
+    with VCF(str(dst_bcf)) as vcf:
+        assert vcf.num_records == 9
+        assert len(list(vcf())) == 9
+        assert len(list(vcf("19"))) == 2
+
+
 @pytest.mark.parametrize("path", [
     "test-genotypes.vcf",
     ])

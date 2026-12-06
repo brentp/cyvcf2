@@ -466,16 +466,12 @@ cdef class VCF(HTSFile):
             hts_idx_destroy(self.hidx)
             self.hidx = NULL
 
-        if index_path.endswith(".tbi"):
-            self.idx = tbx_index_load2(to_bytes(self.fname), to_bytes(index_path))
-            if self.idx != NULL:
-                return
-
-        self.hidx = hts_idx_load2(to_bytes(self.fname), to_bytes(index_path))
-        if self.hidx == NULL:
+        if self.hts != NULL and self.hts.format.format == bcf:
+            self.hidx = hts_idx_load2(to_bytes(self.fname), to_bytes(index_path))
+        else:
             self.idx = tbx_index_load2(to_bytes(self.fname), to_bytes(index_path))
         if self.hidx == NULL and self.idx == NULL:
-          raise OSError("unable to open index:'%s' for '%s'" % (index_path, self.fname))
+            raise OSError("unable to open index:'%s' for '%s'" % (index_path, self.fname))
 
     def _bcf_region(VCF self, region):
         if self.hidx == NULL:
@@ -576,7 +572,7 @@ cdef class VCF(HTSFile):
                 hts_itr_destroy(itr)
             return
 
-        if self.fname.decode(ENC).endswith(('.bcf', '.bcf.gz')):
+        if self.hts != NULL and self.hts.format.format == bcf:
             yield from self._bcf_region(region)
             return
 
@@ -788,7 +784,7 @@ cdef class VCF(HTSFile):
         Try to open an index, if not open already.
         """
         if self.hidx == NULL and self.idx == NULL:
-            if self.fname.decode(ENC).endswith(('.bcf', '.bcf.gz')):
+            if self.hts != NULL and self.hts.format.format == bcf:
                 self.hidx = bcf_index_load(self.fname)
             else:
                 self.idx = tbx_index_load(to_bytes(self.fname))

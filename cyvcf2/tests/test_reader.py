@@ -763,6 +763,37 @@ def test_vcf_no_intervals():
         assert "no intervals found" in str(w[-1].message)
     assert len(l) == 0, len(l)
 
+@pytest.mark.parametrize("filename", ["multi-contig.bcf", "multi-contig.vcf.gz"])
+def test_validate_region(filename):
+    with VCF(f"{HERE}/{filename}") as vcf:
+        assert next(vcf).POS == 111
+        assert vcf.validate_region("19:111-111")
+        assert vcf.validate_region("19:1000000-1000001")
+        assert not vcf.validate_region("19:111-letters")
+        assert not vcf.validate_region("not_a_chrom")
+        assert not vcf.validate_region("")
+        assert not vcf.validate_region(None)
+        assert next(vcf).POS == 112
+        assert next(vcf("19:111-111")).POS == 111
+    with pytest.raises(OSError, match="closed"):
+        vcf.validate_region("19:111-111")
+
+
+def test_validate_region_unindexed(tmp_path):
+    path = tmp_path / "unindexed.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=1,length=10>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t1\t.\tA\tC\t.\t.\t.\n"
+    )
+    with VCF(path) as vcf, pytest.raises(OSError, match="unable to open index"):
+        vcf.validate_region("1:1-1")
+    with path.open("rb") as handle, VCF(handle.fileno()) as vcf:
+        with pytest.raises(OSError, match="without a filename"):
+            vcf.validate_region("1:1-1")
+
+
 def test_issue12():
     fields = "ADP_ALL ADPD ADPO ADP_PASS ADPR AFR AMBIG BMF_PASS BMF_QUANT AF_FAILED FA_FAILED FM_FAILED FP_FAILED FR_FAILED MD_FAILED IMPROPER MQ_FAILED OVERLAP PV_FAILED QSS".split()
 

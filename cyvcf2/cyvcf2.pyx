@@ -477,6 +477,35 @@ cdef class VCF(HTSFile):
         if self.hidx == NULL and self.idx == NULL:
           raise OSError("unable to open index:'%s' for '%s'" % (index_path, self.fname))
 
+    def validate_region(self, region):
+        """Check whether a nonempty region can be queried through the index.
+
+        A valid region can contain no records. This check does not read any
+        records or advance the reader. An index is required. For tabix-indexed
+        VCFs, the contig must appear in the index.
+        """
+        if not region:
+            return False
+        if self.hts == NULL:
+            raise OSError("cannot validate a region on a closed VCF")
+        if self.fname is None and self.hidx == NULL and self.idx == NULL:
+            raise OSError("an index must be set for a VCF opened without a filename")
+        self._open_index()
+        if self.hidx == NULL and self.idx == NULL:
+            raise OSError("unable to open index for %s" % self.fname)
+
+        cdef bytes encoded = to_bytes(region)
+        cdef hts_itr_t *itr
+        if self.hidx != NULL:
+            itr = bcf_itr_querys(self.hidx, self.hdr, encoded)
+        else:
+            itr = tbx_itr_querys(self.idx, encoded)
+
+        if itr == NULL:
+            return False
+        hts_itr_destroy(itr)
+        return True
+
     def _bcf_region(VCF self, region):
         if self.hidx == NULL:
             self.hidx = bcf_index_load(self.fname)

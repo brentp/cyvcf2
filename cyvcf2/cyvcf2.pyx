@@ -2211,9 +2211,10 @@ cdef class Variant(object):
                 raise Exception("not able to set ID: %s", value)
 
     property FILTER:
-        """the value of FILTER from the VCF field.
+        """The VCF FILTER field as a semicolon-separated string.
 
-        a value of PASS or '.' in the VCF will give None for this function
+        Both ``PASS`` and ``.`` return ``None``. Use ``FILTERS`` to distinguish
+        a record that passed filtering from one with missing filter values.
         """
         def __get__(self):
             cdef int i
@@ -2245,9 +2246,10 @@ cdef class Variant(object):
                 raise Exception("not able to set filter: %s", filters)
 
     property FILTERS:
-        """the FILTER values as a list from the VCF field.
+        """The VCF FILTER values as a list of strings.
 
-        a value '.' in the VCF will return an empty list for this property
+        ``PASS`` returns ``['PASS']``. A missing filter value (``.``) returns an
+        empty list.
         """
         def __get__(self):
             cdef int i

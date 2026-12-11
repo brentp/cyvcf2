@@ -336,6 +336,44 @@ def test_variant_from_string_malformed():
         w.variant_from_string("chr1\tNOTANUMBER\t.\tA\tC\t40\tPASS\t.\tGT\t0/0")
     w.close()
 
+VARIANT_FROM_STRING_HEADER = """##fileformat=VCFv4.2
+##INFO=<ID=NOTE,Number=1,Type=String,Description="A note">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##contig=<ID=1,length=1000>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	a	b
+"""
+
+def test_variant_from_string_with_genotypes():
+    # vcf_parse() was given the length of the line plus its terminating NUL.
+    # htslib 1.21.3, 1.22.4, 1.23.3, 1.24.1 and 1.25 refuse a NUL inside the
+    # FORMAT fields, so every line with samples failed to parse (#359).
+    output_path = tempfile.mktemp(suffix=".vcf")
+    atexit.register(os.unlink, output_path)
+    w = Writer.from_string(output_path, VARIANT_FROM_STRING_HEADER)
+    v = w.variant_from_string("1\t5\t.\tA\tG\t.\tPASS\t.\tGT\t0|1\t1/1")
+    assert v.genotypes == [[0, 1, True], [1, 1, False]]
+    w.write_record(v)
+    w.close()
+
+    vcf = VCF(output_path)
+    (v,) = list(vcf)
+    assert v.POS == 5
+    assert v.genotypes == [[0, 1, True], [1, 1, False]]
+    vcf.close()
+
+def test_variant_from_string_non_ascii():
+    # the length given to vcf_parse() is in bytes, which is more than the
+    # number of characters when the line has non-ASCII characters
+    output_path = tempfile.mktemp(suffix=".vcf")
+    atexit.register(os.unlink, output_path)
+    w = Writer.from_string(output_path, VARIANT_FROM_STRING_HEADER)
+    v = w.variant_from_string(
+        "1\t5\t.\tA\tG\t.\tPASS\tNOTE=café_naïve_Δ\tGT\t0|1\t1/1"
+    )
+    assert v.INFO["NOTE"] == "café_naïve_Δ"
+    assert v.genotypes == [[0, 1, True], [1, 1, False]]
+    w.close()
+
 def test_isa():
     vcf = VCF(os.path.join(HERE, "test.isa.vcf"))
     for i, v in enumerate(vcf):

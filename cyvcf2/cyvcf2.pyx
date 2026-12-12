@@ -1399,6 +1399,8 @@ cdef class Variant(object):
                 j += 1
                 if n == 2:
                     if (gt_types[j] == unknown) and (not self.vcf.strict_gt):
+                        if phased[j]:
+                            bases[j] = ".|."
                         continue
                     else:
                         a = self._gt_idxs[i]
@@ -1744,7 +1746,9 @@ cdef class Variant(object):
                     phase_idx = i
                     if nper > 1 and self._gt_types[i + 1] != bcf_int32_vector_end:
                         phase_idx += 1
-                    self._gt_phased[j] = self._gt_types[i] > 0 and <int>bcf_gt_is_phased(
+                    # a missing first allele (e.g. .|0) is stored as 0, so
+                    # check the slot that holds the phase bit instead.
+                    self._gt_phased[j] = self._gt_types[phase_idx] >= 0 and <int>bcf_gt_is_phased(
                         self._gt_types[phase_idx])
                     j += 1
 

@@ -995,6 +995,25 @@ def test_padded_haploid_missing_genotype_is_not_phased(tmp_path):
         np.testing.assert_array_equal(variant.gt_phases, [False, False])
 
 
+def test_phased_genotypes_with_missing_first_allele(tmp_path):
+    path = tmp_path / "phased-missing.vcf"
+    path.write_text(
+        '##fileformat=VCFv4.3\n'
+        '##contig=<ID=1>\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t'
+        'S1\tS2\tS3\tS4\tS5\tS6\n'
+        '1\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0|.\t1|.\t.|.\t.|0\t.|1\t./1\n'
+    )
+    with VCF(path) as vcf:
+        variant = next(vcf)
+        phases = [True, True, True, True, True, False]
+        assert [gt[-1] for gt in variant.genotypes] == phases
+        np.testing.assert_array_equal(variant.gt_phases, phases)
+        assert variant.gt_bases.tolist() == [
+            'A|.', 'G|.', '.|.', '.|A', '.|G', './G']
+
+
 def test_access_gts():
     vcf = VCF('{}/test-format-string.vcf'.format(HERE))
     """

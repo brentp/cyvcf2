@@ -19,6 +19,7 @@ except ImportError:
   from pathlib2 import Path  # python 2 backport
 
 from libc cimport stdlib
+from libc.string cimport strlen
 cimport numpy as np
 np.seterr(invalid='ignore')
 np.import_array()
@@ -2620,9 +2621,11 @@ cdef class Writer(VCF):
             bcf_destroy(b)
             raise MemoryError("Failed to allocate memory")
 
-        # plus 1 for '\0' of cstring
-        s.l = len(variant_string) + 1
-        s.m = len(variant_string) + 1
+        # the length in bytes, without the terminating '\0': htslib 1.21.3,
+        # 1.22.4, 1.23.3, 1.24.1 and 1.25 refuse a '\0' in the FORMAT fields
+        # (#359), and len(variant_string) counts characters, not bytes
+        s.l = strlen(s.s)
+        s.m = s.l + 1
 
         ret = vcf_parse(&s, self.hdr, b)
         if ret != 0:

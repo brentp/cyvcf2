@@ -757,6 +757,18 @@ def test_header_stuff():
     assert seen_infos == 73, seen_infos
 
 
+def test_header_info_extra_keys_are_strings():
+    vcf = VCF('{}/test.vcf.gz'.format(HERE))
+    for h in vcf.header_iter():
+        if h.type != 'INFO':
+            continue
+        i = h.info(extra=True)
+        assert all(isinstance(k, str) for k in i), i
+        assert all(isinstance(v, str) for v in i.values()), i
+        assert i['ID'] == h['ID']
+        assert 'IDX' in i
+
+
 def test_bcf_hdr_remove():
     v = VCF(VCF_PATH)
     v.add_info_to_header({'ID': 'TESTINFO', 'Description': 'Test INFO field',

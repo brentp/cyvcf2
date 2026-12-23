@@ -2318,9 +2318,9 @@ cdef class HREC(object):
         d['HeaderType'] = self.type
         if extra:
             for i in range(self.hrec.nkeys):
-                k = self.hrec.keys[i]
+                k = from_bytes(self.hrec.keys[i])
                 if k in d: continue
-                d[k] = self.hrec.vals[i]
+                d[k] = from_bytes(self.hrec.vals[i])
         return d
 
     def __repr__(self):

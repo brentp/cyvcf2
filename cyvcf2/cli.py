@@ -64,8 +64,10 @@ def print_variant(variant, include, exclude):
                 del variant.INFO[key]
     if exclude:
         for exc in exclude:
-            if variant.INFO.get(exc):
+            try:
                 del variant.INFO[exc]
+            except KeyError:
+                pass
 
     print_string = str(variant).rstrip()
     click.echo(print_string)

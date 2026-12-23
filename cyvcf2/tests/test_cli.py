@@ -70,3 +70,15 @@ def test_htslib_log_level_env(monkeypatch, capfd):
     captured = capfd.readouterr()
     assert "[W::vcf_parse_format" in captured.err
     assert "[I::hts_idx_check_local" not in captured.err
+
+
+def test_exclude_removes_falsy_info_values():
+    runner = CliRunner()
+    result = runner.invoke(cyvcf2, ["--exclude", "MQ0", VCF_PATH])
+    assert result.exit_code == 0
+    records = [line.split("\t") for line in result.output.splitlines()
+               if not line.startswith("#") and line.count("\t") >= 7]
+    assert records
+    for record in records:
+        info = record[7].split(";")
+        assert not any(field.startswith("MQ0=") for field in info), record

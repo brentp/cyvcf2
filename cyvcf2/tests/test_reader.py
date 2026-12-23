@@ -1133,6 +1133,20 @@ def test_access_genotype():
     v.genotype = gts
     assert "1/0:6728,1:F	0/1:22,1:G" in str(v)
 
+def test_set_allele_value_missing():
+    vcf = VCF('{}/test-format-string.vcf'.format(HERE))
+    v = next(vcf)
+    gts = v.genotype
+    gts[0][1].value = -1
+    assert gts[0][1].value == -1
+    assert gts[0][1].phased == False
+    gts[1][1].value = -1
+    assert gts[1][1].phased == True
+    v.genotype = gts
+    assert v.genotypes == [[0, -1, False], [1, -1, True]]
+    assert "0/.:6728,1:F\t1|.:22,1:G" in str(v)
+
+
 def test_access_genotype_array():
     vcf = VCF('{}/test-format-string.vcf'.format(HERE))
     """

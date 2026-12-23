@@ -1190,7 +1190,7 @@ cdef class Allele(object):
 
     @value.setter
     def value(self, int value):
-        if value < 0:
+        if value < -1:
             self._raw[self.i] = value
             return
         if self.phased:

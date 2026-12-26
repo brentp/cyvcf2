@@ -374,6 +374,29 @@ def test_variant_from_string_non_ascii():
     assert v.genotypes == [[0, 1, True], [1, 1, False]]
     w.close()
 
+@pytest.mark.parametrize("from_string", [False, True])
+def test_variant_from_string_reads_like_vcf(from_string):
+    vcf = VCF(VCF_PATH)
+    expected = next(vcf)
+    output_path = tempfile.mktemp(suffix=".vcf")
+    atexit.register(os.unlink, output_path)
+    if from_string:
+        w = Writer.from_string(output_path, vcf.raw_header)
+    else:
+        w = Writer(output_path, vcf)
+
+    assert w.samples == vcf.samples
+    assert w.seqnames == vcf.seqnames
+    for name in ("HOM_REF", "HET", "HOM_ALT", "UNKNOWN"):
+        assert getattr(w, name) == getattr(vcf, name)
+
+    v = w.variant_from_string(str(expected).rstrip("\n"))
+    assert v.genotypes == expected.genotypes
+    assert v.gt_types.tolist() == expected.gt_types.tolist()
+    assert v.call_rate == expected.call_rate
+    assert v.format("DP").tolist() == expected.format("DP").tolist()
+    w.close()
+
 def test_isa():
     vcf = VCF(os.path.join(HERE, "test.isa.vcf"))
     for i, v in enumerate(vcf):

@@ -321,6 +321,14 @@ cdef class VCF(HTSFile):
     #: The constant used to indicate the the genotype is UNKNOWN.
     cdef readonly int UNKNOWN
 
+    def __cinit__(self):
+        # also runs for a Writer, which does not call VCF.__init__
+        self.PASS = -1
+        self._seqnames = []
+        self._seqlens = []
+        self.format_types = {}
+        set_constants(self)
+
     def __init__(self, fname, mode="r", gts012=False, lazy=False, strict_gt=False, samples=None, threads=None):
         cdef bcf_hdr_t *hdr
         self._open_htsfile(fname, mode)
@@ -330,14 +338,10 @@ cdef class VCF(HTSFile):
         if samples is not None:
             self.set_samples(samples)
         self.n_samples = bcf_hdr_nsamples(self.hdr)
-        self.PASS = -1
         self.gts012 = gts012
         self.lazy = lazy
         self.strict_gt = strict_gt
-        self._seqnames = []
-        self._seqlens = []
         set_constants(self)
-        self.format_types = {}
         if threads is not None:
             self.set_threads(threads)
 
@@ -2575,6 +2579,7 @@ cdef class Writer(VCF):
         self.hdr = bcf_hdr_dup(tmpl.hdr)
         bcf_hdr_sync(self.hdr)
         self.header_written = False
+        self.n_samples = bcf_hdr_nsamples(self.hdr)
 
     @staticmethod
     def _infer_file_mode(fname, mode=None):
